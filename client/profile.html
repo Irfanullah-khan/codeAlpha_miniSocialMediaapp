@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ConnectHub - Profile</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="container">
+            <a href="index.html" class="navbar-brand">ConnectHub</a>
+            <div class="nav-links" id="nav-links">
+                <!-- Injected via api.js -->
+            </div>
+        </div>
+    </nav>
+
+    <div class="container" style="margin-top: 30px;">
+        <div class="card profile-header" id="profileHeader">
+            <div style="text-align: center; color: var(--text-muted); padding: 40px;">Loading profile...</div>
+        </div>
+    </div>
+
+    <!-- Edit Profile Modal -->
+    <div id="editProfileModal" class="modal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center;">
+        <div class="card" style="width: 100%; max-width: 500px; margin: auto; position: relative; background: var(--surface);">
+            <h3>Edit Profile</h3>
+            <form id="editProfileForm">
+                <label>Username</label>
+                <input type="text" id="editUsername" class="form-control" style="margin-bottom: 10px;" required>
+                
+                <label>Bio</label>
+                <textarea id="editBio" class="form-control" style="margin-bottom: 10px; resize:vertical; height:80px;"></textarea>
+                
+                <label>Profile Image</label>
+                <input type="file" id="editProfileImage" class="form-control" accept="image/*" style="margin-bottom: 15px;">
+                
+                <div style="display:flex; justify-content:flex-end; gap:10px;">
+                    <button type="button" class="btn" style="background:var(--border);" onclick="closeEditProfileModal()">Cancel</button>
+                    <button type="submit" class="btn">Save Changes</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script src="./js/api.js"></script>
+    <script>
+        const urlParams = new URLSearchParams(window.location.search);
+        let profileId = urlParams.get('id');
+        const currentUser = JSON.parse(localStorage.getItem('user'));
+        
+        // If no ID is provided, default to current user
+        if(!profileId && currentUser) {
+            profileId = currentUser._id;
+            window.history.replaceState({}, '', `?id=${profileId}`);
+        }
+
+        async function renderProfile() {
+            if(!profileId) return;
+
+            const profile = await getUserProfile(profileId);
+            const headerContainer = document.getElementById('profileHeader');
+            
+            if(profile.message) {
+                headerContainer.innerHTML = `<h3 style="color:var(--danger)">${profile.message}</h3>`;
+                return;
+            }
+
+            const isOwnProfile = currentUser && currentUser._id === profileId;
+            const isFollowing = currentUser && profile.followers.some(f => f._id === currentUser._id);
+            
+            let actionButton = '';
+            if(isOwnProfile) {
+                window.currentProfileData = profile;
+                actionButton = `<button class="btn" style="background:var(--border);" onclick="openEditProfileModal()">Edit Profile</button>`;
+            } else {
+                actionButton = `<button class="btn ${isFollowing ? 'btn-danger' : ''}" onclick="toggleFollow('${profileId}', ${isFollowing})">
+                    ${isFollowing ? 'Unfollow' : 'Follow'}
+                </button>`;
+            }
+
+            headerContainer.innerHTML = `
+                <img src="${profile.profileImage || 'https://via.placeholder.com/150'}" class="profile-pic" alt="Profile" style="width:120px; height:120px; margin: 0 auto 15px;">
+                <h2 style="margin-bottom: 5px;">${profile.username}</h2>
+                <p style="color: var(--text-muted); margin-bottom: 15px;">${profile.bio || 'This user has no bio.'}</p>
+                
+                <div class="profile-stats">
+                    <div class="stat-item">
+                        <span class="stat-value">${profile.followers?.length || 0}</span>
+                        <span class="stat-label">Followers</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-value">${profile.following?.length || 0}</span>
+                        <span class="stat-label">Following</span>
+                    </div>
+                </div>
+
+                <div style="margin-top: 20px;">
+                    ${actionButton}
+                </div>
+            `;
+        }
+
+        async function toggleFollow(id, isFollowing) {
+            const url = isFollowing ? `${API_URL}/users/unfollow/${id}` : `${API_URL}/users/follow/${id}`;
+            const res = await fetch(url, {
+                method: 'PUT',
+                headers: getAuthHeaders()
+            });
+            if(res.ok) {
+                renderProfile();
+            } else {
+                const data = await res.json();
+                alert(data.message);
+            }
+        }
+
+        function openEditProfileModal() {
+            const profile = window.currentProfileData;
+            if(!profile) return;
+            document.getElementById('editUsername').value = profile.username || '';
+            document.getElementById('editBio').value = profile.bio || '';
+            document.getElementById('editProfileImage').value = ''; // Reset file input
+            document.getElementById('editProfileModal').style.display = 'flex';
+        }
+
+        function closeEditProfileModal() {
+            document.getElementById('editProfileModal').style.display = 'none';
+        }
+
+        document.getElementById('editProfileForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const username = document.getElementById('editUsername').value;
+            const bio = document.getElementById('editBio').value;
+            const fileInput = document.getElementById('editProfileImage');
+            
+            let profileImageBase64 = window.currentProfileData.profileImage || '';
+            if (fileInput.files.length > 0) {
+                try {
+                    profileImageBase64 = await fileToBase64(fileInput.files[0]);
+                } catch (error) {
+                    console.error('Error reading image file:', error);
+                    alert('Error reading image file');
+                    return;
+                }
+            }
+            
+            const updatedProfile = await updateUserProfile(currentUser._id, {
+                username,
+                bio,
+                profileImage: profileImageBase64
+            });
+            
+            if(updatedProfile.message) {
+                alert(updatedProfile.message);
+            } else {
+                // Update local storage user data
+                const user = JSON.parse(localStorage.getItem('user'));
+                user.username = updatedProfile.username;
+                user.profileImage = updatedProfile.profileImage;
+                localStorage.setItem('user', JSON.stringify(user));
+                
+                closeEditProfileModal();
+                setupNavbar(); // To refresh profile image in nav if present
+                renderProfile();
+            }
+        });
+
+        document.addEventListener('DOMContentLoaded', () => {
+            renderProfile();
+        });
+    </script>
+</body>
+</html>

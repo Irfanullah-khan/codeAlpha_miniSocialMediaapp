@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ConnectHub - Feed</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="./css/style.css">
+    <style>
+        .create-post {
+            margin-top: 20px;
+        }
+        .create-post textarea {
+            resize: none;
+            height: 80px;
+        }
+        .create-post-actions {
+            display: flex;
+            justify-content: flex-end;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+    <nav class="navbar">
+        <div class="container">
+            <a href="index.html" class="navbar-brand">ConnectHub</a>
+            <div class="nav-links" id="nav-links">
+                <!-- Injected via api.js -->
+            </div>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div class="card create-post">
+            <h3 style="margin-top: 0; margin-bottom: 10px;">Add a Post</h3>
+            <form id="createPostForm">
+                <textarea id="postContent" class="form-control" placeholder="What's on your mind?" required></textarea>
+                <input type="file" id="postImage" class="form-control" accept="image/*" style="margin-top: 10px;">
+                <div class="create-post-actions">
+                    <button type="submit" class="btn">Post</button>
+                </div>
+            </form>
+        </div>
+
+        <div id="feed">
+            <!-- Posts will be injected here -->
+            <div style="text-align: center; color: var(--text-muted); padding: 40px;">Loading posts...</div>
+        </div>
+    </div>
+
+    <script src="./js/api.js"></script>
+    <script>
+        const currentUser = JSON.parse(localStorage.getItem('user'));
+
+        function formatTime(dateString) {
+            const date = new Date(dateString);
+            return date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+        }
+
+        async function renderFeed() {
+            const feedContainer = document.getElementById('feed');
+            const posts = await getPosts();
+            
+            if(posts.length === 0) {
+                feedContainer.innerHTML = '<div style="text-align: center; color: var(--text-muted); padding: 40px;">No posts yet. Be the first to post!</div>';
+                return;
+            }
+
+            feedContainer.innerHTML = posts.map(post => {
+                const isLiked = currentUser && post.likes.includes(currentUser._id);
+                return `
+                    <div class="card" id="post-${post._id}">
+                        <div class="post-header">
+                            <img src="${post.userId?.profileImage || 'https://via.placeholder.com/40'}" class="profile-pic" alt="Profile">
+                            <div class="post-meta">
+                                <h4><a href="profile.html?id=${post.userId?._id}">${post.userId?.username || 'Unknown User'}</a></h4>
+                                <span>${formatTime(post.createdAt)}</span>
+                            </div>
+                        </div>
+                        <div class="post-content">
+                            <p>${post.content}</p>
+                            ${post.image ? `<img src="${post.image}" class="post-image" alt="Post attachment">` : ''}
+                        </div>
+                        <div class="post-actions">
+                            <button class="action-btn ${isLiked ? 'active' : ''}" onclick="handleLike('${post._id}')">
+                                ♥ ${post.likes.length} Likes
+                            </button>
+                            <button class="action-btn" onclick="toggleComments('${post._id}')">
+                                💬 Comments
+                            </button>
+                        </div>
+                        <div id="comments-${post._id}" class="hidden" style="margin-top: 15px;">
+                            <div id="comment-list-${post._id}"></div>
+                            <div style="display:flex; gap:10px; margin-top:10px;">
+                                <input type="text" id="comment-input-${post._id}" class="form-control" placeholder="Add a comment...">
+                                <button class="btn" onclick="submitComment('${post._id}')">Reply</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        document.getElementById('createPostForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const content = document.getElementById('postContent').value;
+            const fileInput = document.getElementById('postImage');
+            
+            let imageBase64 = '';
+            if (fileInput.files.length > 0) {
+                try {
+                    imageBase64 = await fileToBase64(fileInput.files[0]);
+                } catch (error) {
+                    console.error('Error reading image file:', error);
+                    alert('Error reading image file');
+                    return;
+                }
+            }
+            
+            await createPost(content, imageBase64);
+            document.getElementById('postContent').value = '';
+            fileInput.value = '';
+            renderFeed();
+        });
+
+        async function handleLike(postId) {
+            await likePost(postId);
+            renderFeed();
+        }
+
+        async function toggleComments(postId) {
+            const commentSection = document.getElementById(`comments-${postId}`);
+            commentSection.classList.toggle('hidden');
+            
+            if(!commentSection.classList.contains('hidden')) {
+                renderComments(postId);
+            }
+        }
+
+        async function renderComments(postId) {
+            const commentsContainer = document.getElementById(`comment-list-${postId}`);
+            const comments = await getComments(postId);
+            
+            if(comments.length === 0) {
+                commentsContainer.innerHTML = '<p style="color:var(--text-muted); font-size:0.9rem;">No comments yet.</p>';
+                return;
+            }
+
+            commentsContainer.innerHTML = comments.map(c => `
+                <div class="comment">
+                    <img src="${c.userId?.profileImage || 'https://via.placeholder.com/30'}" style="width:30px; height:30px; border-radius:50%;" alt="User">
+                    <div class="comment-content">
+                        <strong><a href="profile.html?id=${c.userId?._id}" style="color:var(--text-main);">${c.userId?.username || 'Unknown User'}</a></strong>
+                        <span style="font-size:0.8rem; color:var(--text-muted); margin-left:10px;">${formatTime(c.createdAt)}</span>
+                        <p style="margin-top:5px;">${c.text}</p>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        async function submitComment(postId) {
+            const input = document.getElementById(`comment-input-${postId}`);
+            const text = input.value;
+            if(!text.trim()) return;
+            
+            await addComment(postId, text);
+            input.value = '';
+            renderComments(postId);
+        }
+
+        // Initialize feed
+        if(localStorage.getItem('token')) {
+            renderFeed();
+        }
+    </script>
+</body>
+</html>
